@@ -21,6 +21,9 @@
   #connect { width:100%; max-width:420px; background:var(--accent); color:#1a1400; }
   #help { width:100%; max-width:420px; background:var(--panel); border-radius:14px; padding:12px 16px;
     font-size:14px; line-height:1.45; color:var(--muted); }
+  #err { width:100%; max-width:420px; background:#3a1d20; border:1px solid var(--stop); border-radius:14px;
+    padding:12px 16px; font-size:14px; line-height:1.45; color:#f4d6d7; }
+  #err small { color:#c9a3a5; word-break:break-word; }
   #help ol { margin:6px 0 0; padding-left:20px; }
   #help b { color:var(--text); }
 
@@ -69,6 +72,8 @@
     </ol>
   </div>
 
+  <div id="err" style="display:none"></div>
+
   <div id="pad" class="off">
     <span class="arrow u">▲</span><span class="arrow d">▼</span>
     <span class="arrow l">◀</span><span class="arrow r">▶</span>
@@ -101,7 +106,7 @@ function LC(v) {
 }
 const GV = i => [0x60 | i];
 
-let port = null, writer = null, counter = 0, waiting = new Map(), busy = Promise.resolve();
+let port = null, writer = null, reader = null, closing = false, counter = 0, waiting = new Map(), busy = Promise.resolve();
 
 function direct(code, globals = 0, reply = false) {
   counter = (counter + 1) & 0xFFFF;
@@ -132,7 +137,7 @@ async function readLoop(reader) {
       }
     }
   } catch (e) { /* з'єднання обірвалось */ }
-  lost();
+  if (!closing) lost();
 }
 
 async function battery() {
@@ -169,11 +174,28 @@ async function connect() {
       if (e.name === 'NotFoundError') throw e;     // користувач закрив список
       port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
     }
-    setStatus(false, 'з\'єднання…');
-    await port.open({ baudRate: 115200 });
+    $('err').style.display = 'none';
+    // Bluetooth на Android часто з'єднується не з першого разу — пробуємо кілька разів
+    stage = 'open';
+    for (let i = 1; ; i++) {
+      setStatus(false, 'з\'єднання… (спроба ' + i + ')');
+      try { await port.open({ baudRate: 115200 }); break; }
+      catch (e) {
+        if (e.name === 'InvalidStateError') { try { await port.close(); } catch (_) {} }  // порт лишився відкритим
+        if (i >= 4) throw e;
+        await sleep(1500);
+      }
+    }
     writer = port.writable.getWriter();
-    readLoop(port.readable.getReader());
-    const name = await brickName();
+    reader = port.readable.getReader();
+    readLoop(reader);
+    stage = 'reply';
+    await sleep(500);                       // EV3 потрібна мить після з'єднання
+    let name;
+    for (let i = 1; ; i++) {
+      try { name = await brickName(); break; }
+      catch (e) { if (i >= 3) throw e; }
+    }
     $('title').textContent = 'Машинка ' + name;
     const v = await battery();
     setStatus(true, 'батарея ' + v.toFixed(1) + ' В');
@@ -181,15 +203,26 @@ async function connect() {
     $('connect').style.display = 'none'; $('help').style.display = 'none';
   } catch (e) {
     if (e.name === 'NotFoundError') return setStatus(false, 'не підключено');
-    setStatus(false, 'помилка: ' + e.message);
+    setStatus(false, 'помилка підключення');
+    const hint = stage === 'open'
+      ? 'Телефон не зміг з\'єднатися з EV3. Перевірте, що блок увімкнений і поруч, і що до нього зараз не підключений інший телефон чи ноутбук. Допомагає: на EV3 вимкнути й увімкнути Bluetooth, а на телефоні — «Забути» EV3 у налаштуваннях Bluetooth і спарувати знову (PIN 1234).'
+      : 'З\'єднання є, але EV3 не відповідає. Вимкніть і ввімкніть блок, потім підключіться знову.';
+    $('err').innerHTML = '<b>Не вдалося підключитися.</b> ' + hint + '<br><small>Технічно: ' + e.name + ': ' + e.message + '</small>';
+    $('err').style.display = '';
     await disconnect();
   }
 }
+let stage = '';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function disconnect() {
+  closing = true;
+  try { reader && await reader.cancel(); } catch (e) {}
+  try { reader && reader.releaseLock(); } catch (e) {}
   try { writer && writer.releaseLock(); } catch (e) {}
   try { port && await port.close(); } catch (e) {}
-  writer = null; port = null;
+  writer = null; reader = null; port = null; waiting.clear();
+  closing = false;
 }
 
 function lost() {
