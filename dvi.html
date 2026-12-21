@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#14161a">
+<title>Пульт EV3 — дві машинки</title>
+<style>
+  :root { --bg:#14161a; --panel:#1e2128; --text:#eef0f3; --muted:#8a919e; --stop:#e5484d; --ok:#3fb950; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; }
+  body { display:flex; flex-direction:column; align-items:center; gap:12px; padding:12px;
+    user-select:none; -webkit-user-select:none; }
+
+  #layout { width:100%; display:grid; gap:12px; grid-template-columns:1fr; grid-template-areas:"c1" "c2" "ctl"; }
+  .car.c1 { grid-area:c1; } .car.c2 { grid-area:c2; } #ctl { grid-area:ctl; }
+  @media (orientation:landscape) {
+    body { padding:8px; }
+    #layout { grid-template-columns:1fr 96px 1fr; grid-template-areas:"c1 ctl c2"; gap:8px; }
+    #help { display:none; }
+  }
+
+  .car { position:relative; --accent:#f5b400; background:var(--panel); border-radius:16px; padding:10px 12px 12px;
+    display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .car.c2 { --accent:#3b9eff; }
+  .head { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .head h2 { margin:0; font-size:17px; color:var(--accent); white-space:nowrap; }
+  .status { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; text-align:right; }
+  .dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--stop); }
+  .dot.ok { background:var(--ok); }
+
+  .connect { width:100%; background:var(--accent); color:#111; }
+  .err { width:100%; display:none; background:#3a1d20; border:1px solid var(--stop); border-radius:12px;
+    padding:8px 12px; font-size:13px; line-height:1.4; color:#f4d6d7; }
+  .err small { color:#c9a3a5; word-break:break-word; }
+
+  .pad { position:relative; width:min(66vw, 27vh); aspect-ratio:1; border-radius:50%;
+    background:radial-gradient(circle, #262a33 0%, #181b21 70%); border:2px solid #2c313b; touch-action:none; }
+  @media (orientation:landscape) {
+    .pad { width:min(36vw, calc(100vh - 80px)); } .motors { display:none; }
+  }
+  .car .connect { position:absolute; top:55%; left:50%; transform:translate(-50%,-50%); width:auto; z-index:2;
+    box-shadow:0 6px 18px rgba(0,0,0,.6); }
+  .car .err { position:absolute; left:8px; right:8px; bottom:8px; width:auto; z-index:3; }
+  .pad.off { opacity:.3; }
+  .pad::before, .pad::after { content:""; position:absolute; background:#2c313b; }
+  .pad::before { left:50%; top:8%; bottom:8%; width:2px; transform:translateX(-1px); }
+  .pad::after { top:50%; left:8%; right:8%; height:2px; transform:translateY(-1px); }
+  .knob { position:absolute; left:50%; top:50%; width:34%; aspect-ratio:1; border-radius:50%;
+    background:var(--accent); box-shadow:0 6px 18px rgba(0,0,0,.5); transform:translate(-50%,-50%);
+    z-index:1; pointer-events:none; }
+  .knob.free { transition:transform .15s ease-out; }
+  .motors { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+
+  button { font:inherit; font-size:17px; font-weight:600; padding:12px 16px; border:none; border-radius:12px;
+    color:var(--text); background:#2a2e37; touch-action:manipulation; }
+  button:active { filter:brightness(1.3); }
+  button:disabled { opacity:.4; }
+  .beep { padding:4px 10px; font-size:15px; margin-left:4px; }
+
+  #ctl { display:flex; gap:12px; align-items:stretch; }
+  .slider { flex:1; background:var(--panel); border-radius:14px; padding:10px 14px; }
+  .slider label { display:flex; justify-content:space-between; font-size:14px; color:var(--muted); }
+  .slider b { color:var(--text); }
+  input[type=range] { width:100%; margin-top:6px; accent-color:#eef0f3; height:26px; }
+  #stopAll { background:var(--stop); font-size:18px; padding:12px 22px; }
+  @media (orientation:landscape) {
+    #ctl { flex-direction:column; }
+    .slider { display:flex; flex-direction:column; align-items:center; padding:10px 6px; }
+    .slider label { flex-direction:column; align-items:center; font-size:12px; gap:2px; }
+    input[type=range] { writing-mode:vertical-lr; direction:rtl; width:26px; height:auto; flex:1; margin:8px 0 0; }
+    #stopAll { padding:14px 4px; font-size:16px; }
+  }
+  #help { width:100%; font-size:13px; line-height:1.45; color:var(--muted); }
+  #help b { color:var(--text); }
+</style>
+</head>
+<body>
+  <div id="layout">
+  <div id="ctl">
+    <div class="slider">
+      <label>Швидкість <b id="spv">70%</b></label>
+      <input id="speed" type="range" min="20" max="100" step="5" value="70">
+    </div>
+    <button id="stopAll">■ СТОП</button>
+  </div>
+  </div>
+
+  <div id="help">
+    Спершу спаруйте обидві машинки з телефоном (Налаштування → Bluetooth, PIN <b>1234</b>, підтвердити на блоці).
+    Потім натисніть «Підключити» в кожному полі і виберіть свою машинку. Кермуйте двома пальцями одночасно.
+    Зручніше тримати телефон <b>горизонтально</b>.
+  </div>
+
+<script>
+const LEFT = 2, RIGHT = 4;   // порти моторів: A=1, B=2, C=4, D=8 → лівий B, правий C (однаково для обох машинок)
+const TURN = 0.7;            // наскільки сильно повертає джойстик убік
+const RUN_MS = 400;          // кожна команда руху діє 0,4 с: зник зв'язок — машинка сама зупиниться
+const SPP = '00001101-0000-1000-8000-00805f9b34fb';   // Bluetooth Serial Port Profile
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const speedEl = document.getElementById('speed');
+
+function LC(v) {
+  if (v >= -31 && v <= 31) return [v & 0x3F];
+  if (v >= -127 && v <= 127) return [0x81, v & 0xFF];
+  return [0x82, v & 0xFF, (v >> 8) & 0xFF];
+}
+const GV = i => [0x60 | i];
+
+// ---------- одна машинка: своє Bluetooth-з'єднання і свій джойстик ----------
+class Car {
+  constructor(n, label) {
+    this.n = n; this.label = label;
+    this.port = null; this.writer = null; this.reader = null; this.closing = false;
+    this.counter = 0; this.waiting = new Map(); this.busy = Promise.resolve();
+    this.jx = 0; this.jy = 0; this.active = false; this.pointerId = null;
+    this.build();
+  }
+
+  build() {
+    const el = document.createElement('div');
+    el.className = 'car c' + this.n;
+    el.innerHTML = `
+      <div class="head"><h2>${this.label}</h2><div class="status"><span class="stext">не підключено</span><span class="dot"></span><button class="beep" disabled>🔊</button></div></div>
+      <button class="connect">🔗 Підключити</button>
+      <div class="err"></div>
+      <div class="pad off"><div class="knob free"></div></div>
+      <div class="motors">B: 0 · C: 0</div>`;
+    document.getElementById('layout').appendChild(el);
+    const q = s => el.querySelector(s);
+    Object.assign(this, { el, pad: q('.pad'), knob: q('.knob'), dot: q('.dot'), stext: q('.stext'), title: q('h2'),
+      btn: q('.connect'), err: q('.err'), motorsEl: q('.motors'), beepBtn: q('.beep') });
+    this.btn.addEventListener('click', () => this.connect());
+    this.beepBtn.addEventListener('click', () => this.direct([0x94, 0x01, ...LC(80), ...LC(this.n === 1 ? 880 : 660), ...LC(250)]));
+    const pad = this.pad;
+    pad.addEventListener('pointerdown', e => {
+      if (!this.writer || this.active) return;
+      this.active = true; this.pointerId = e.pointerId;
+      pad.setPointerCapture(e.pointerId);
+      this.knob.classList.remove('free');
+      this.moveKnob(e); this.send();
+    });
+    pad.addEventListener('pointermove', e => { if (this.active && e.pointerId === this.pointerId) this.moveKnob(e); });
+    pad.addEventListener('pointerup', e => { if (e.pointerId === this.pointerId) this.release(); });
+    pad.addEventListener('pointercancel', e => { if (e.pointerId === this.pointerId) this.release(); });
+  }
+
+  setStatus(ok, text) { this.dot.classList.toggle('ok', ok); this.stext.textContent = text; }
+
+  // --- протокол EV3 ---
+  direct(code, globals = 0, reply = false) {
+    this.counter = (this.counter + 1) & 0xFFFF;
+    const id = this.counter;
+    const body = [id & 0xFF, id >> 8, reply ? 0x00 : 0x80, globals & 0xFF, globals >> 8, ...code];
+    const msg = new Uint8Array([body.length & 0xFF, body.length >> 8, ...body]);
+    const p = reply ? new Promise((res, rej) => {
+      this.waiting.set(id, res);
+      setTimeout(() => { if (this.waiting.delete(id)) rej(new Error('EV3 не відповів')); }, 3000);
+    }) : null;
+    this.busy = this.busy.then(() => this.writer && this.writer.write(msg)).catch(() => this.lost());
+    return p;
+  }
+  async readLoop() {
+    let buf = [];
+    try {
+      while (true) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        buf.push(...value);
+        while (buf.length >= 2) {
+          const n = buf[0] | (buf[1] << 8);
+          if (buf.length < n + 2) break;
+          const m = buf.splice(0, n + 2);
+          const id = m[2] | (m[3] << 8), res = this.waiting.get(id);
+          if (res) { this.waiting.delete(id); res({ ok: m[4] === 0x02, data: new Uint8Array(m.slice(5)) }); }
+        }
+      }
+    } catch (e) { /* з'єднання обірвалось */ }
+    if (!this.closing) this.lost();
+  }
+  async battery() {
+    const r = await this.direct([0x81, 0x01, ...GV(0)], 4, true);
+    return new DataView(r.data.buffer).getFloat32(0, true);
+  }
+  async brickName() {
+    const r = await this.direct([0xD3, 0x0D, ...LC(16), ...GV(0)], 16, true);
+    return new TextDecoder().decode(r.data).split('\0')[0];
+  }
+  motors(l, r) {
+    if (!l && !r) return this.direct([0xA3, ...LC(0), ...LC(LEFT | RIGHT), ...LC(1)]);
+    const t = (nos, sp) => [0xAF, ...LC(0), ...LC(nos), ...LC(sp), ...LC(0), ...LC(RUN_MS), ...LC(0), ...LC(1)];
+    return this.direct([...t(LEFT, l), ...t(RIGHT, r)]);
+  }
+
+  // --- підключення ---
+  async connect() {
+    if (!('serial' in navigator)) {
+      this.setStatus(false, 'потрібен Chrome на Android');
+      alert('Цей браузер не вміє підключатися до Bluetooth-пристроїв. Відкрийте сторінку в Google Chrome на Android.');
+      return;
+    }
+    let stage = 'choose';
+    try {
+      let port;
+      try {
+        port = await navigator.serial.requestPort({ filters: [{ bluetoothServiceClassId: SPP }], allowedBluetoothServiceClassIds: [SPP] });
+      } catch (e) {
+        if (e.name === 'NotFoundError') throw e;
+        port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+      }
+      const other = cars.find(c => c !== this && c.port === port);
+      if (other) throw Object.assign(new Error('цю машинку вже підключено в полі «' + other.label + '»'), { name: 'SameCar' });
+      this.port = port;
+      this.err.style.display = 'none';
+      stage = 'open';
+      for (let i = 1; ; i++) {
+        this.setStatus(false, 'з\'єднання… (' + i + ')');
+        try { await port.open({ baudRate: 115200 }); break; }
+        catch (e) {
+          if (e.name === 'InvalidStateError') { try { await port.close(); } catch (_) {} }
+          if (i >= 4) throw e;
+          await sleep(1500);
+        }
+      }
+      this.writer = port.writable.getWriter();
+      this.reader = port.readable.getReader();
+      this.readLoop();
+      stage = 'reply';
+      await sleep(500);
+      let name;
+      for (let i = 1; ; i++) {
+        try { name = await this.brickName(); break; }
+        catch (e) { if (i >= 3) throw e; }
+      }
+      this.title.textContent = this.label + ' · ' + name;
+      this.setStatus(true, (await this.battery()).toFixed(1) + ' В');
+      this.pad.classList.remove('off'); this.beepBtn.disabled = false;
+      this.btn.style.display = 'none';
+    } catch (e) {
+      if (e.name === 'NotFoundError') return this.setStatus(false, 'не підключено');
+      this.setStatus(false, 'помилка');
+      const hint = e.name === 'SameCar' ? 'Виберіть у списку іншу машинку.'
+        : stage === 'reply' ? 'З\'єднання є, але EV3 не відповідає. Вимкніть і ввімкніть блок, потім підключіться знову.'
+        : 'Телефон не зміг з\'єднатися з EV3. Перевірте, що блок увімкнений, поруч і до нього не підключений інший пристрій. Допомагає вимкнути й увімкнути Bluetooth на EV3.';
+      this.err.innerHTML = '<b>Не вдалося підключитися.</b> ' + hint + '<br><small>Технічно: ' + e.name + ': ' + e.message + '</small>';
+      this.err.style.display = 'block';
+      if (e.name !== 'SameCar') await this.disconnect();
+    }
+  }
+  async disconnect() {
+    this.closing = true;
+    try { this.reader && await this.reader.cancel(); } catch (e) {}
+    try { this.reader && this.reader.releaseLock(); } catch (e) {}
+    try { this.writer && this.writer.releaseLock(); } catch (e) {}
+    try { this.port && await this.port.close(); } catch (e) {}
+    this.writer = null; this.reader = null; this.port = null; this.waiting.clear();
+    this.closing = false;
+  }
+  lost() {
+    if (!this.port) return;
+    this.disconnect();
+    if (this.active) this.release();
+    this.pad.classList.add('off'); this.beepBtn.disabled = true;
+    this.btn.style.display = ''; this.btn.textContent = '🔗 Підключити знову';
+    this.setStatus(false, 'зв\'язок втрачено');
+  }
+
+  // --- джойстик ---
+  speeds() {
+    const s = +speedEl.value;
+    const l = this.jy + this.jx * TURN, r = this.jy - this.jx * TURN;
+    const m = Math.max(1, Math.abs(l), Math.abs(r));
+    return [Math.round(l / m * s), Math.round(r / m * s)];
+  }
+  send() {
+    const [l, r] = this.speeds();
+    this.motorsEl.textContent = 'B: ' + l + ' · C: ' + r;
+    if (this.writer) this.motors(l, r);
+  }
+  moveKnob(e) {
+    const box = this.pad.getBoundingClientRect();
+    const R = box.width / 2, cx = box.left + R, cy = box.top + R;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const max = R * 0.68, d = Math.hypot(dx, dy);
+    if (d > max) { dx *= max / d; dy *= max / d; }
+    this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    this.jx = dx / max; this.jy = -dy / max;
+    if (Math.abs(this.jx) < 0.12) this.jx = 0;
+    if (Math.abs(this.jy) < 0.12) this.jy = 0;
+  }
+  release() {
+    this.active = false; this.pointerId = null; this.jx = this.jy = 0;
+    this.knob.classList.add('free');
+    this.knob.style.transform = 'translate(-50%,-50%)';
+    this.send();
+  }
+}
+
+const cars = [new Car(1, 'Машинка 1'), new Car(2, 'Машинка 2')];
+
+// поки тримаємо джойстик — повторюємо команду 10 разів на секунду (кожна діє лише 0,4 с)
+setInterval(() => cars.forEach(c => { if (c.active) c.send(); }), 100);
+setInterval(() => cars.forEach(c => {
+  if (c.writer) c.battery().then(v => c.setStatus(true, v.toFixed(1) + ' В')).catch(() => {});
+}), 5000);
+
+speedEl.addEventListener('input', () => { document.getElementById('spv').textContent = speedEl.value + '%'; });
+document.getElementById('stopAll').addEventListener('click', () => cars.forEach(c => c.active ? c.release() : c.send()));
+document.addEventListener('visibilitychange', () => { if (document.hidden) cars.forEach(c => { if (c.active) c.release(); }); });
+</script>
+</body>
+</html>
