@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#14161a">
+<title>Пульт EV3 (Bluetooth)</title>
+<style>
+  :root { --bg:#14161a; --panel:#1e2128; --text:#eef0f3; --muted:#8a919e; --accent:#f5b400; --stop:#e5484d; --ok:#3fb950; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; }
+  body { display:flex; flex-direction:column; align-items:center; gap:16px; padding:16px 16px 24px;
+    user-select:none; -webkit-user-select:none; }
+  header { width:100%; max-width:420px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  h1 { font-size:20px; margin:0; }
+  #status { font-size:14px; color:var(--muted); display:flex; align-items:center; gap:8px; text-align:right; }
+  #dot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--stop); }
+  #dot.ok { background:var(--ok); }
+
+  #connect { width:100%; max-width:420px; background:var(--accent); color:#1a1400; }
+  #help { width:100%; max-width:420px; background:var(--panel); border-radius:14px; padding:12px 16px;
+    font-size:14px; line-height:1.45; color:var(--muted); }
+  #help ol { margin:6px 0 0; padding-left:20px; }
+  #help b { color:var(--text); }
+
+  #pad { position:relative; width:min(82vw, 340px); aspect-ratio:1; border-radius:50%;
+    background:radial-gradient(circle, #262a33 0%, var(--panel) 70%); border:2px solid #2c313b; touch-action:none; }
+  #pad.off { opacity:.35; }
+  #pad::before, #pad::after { content:""; position:absolute; background:#2c313b; }
+  #pad::before { left:50%; top:8%; bottom:8%; width:2px; transform:translateX(-1px); }
+  #pad::after { top:50%; left:8%; right:8%; height:2px; transform:translateY(-1px); }
+  .arrow { position:absolute; color:var(--muted); font-size:22px; }
+  .arrow.u { top:4%; left:50%; transform:translateX(-50%); }
+  .arrow.d { bottom:4%; left:50%; transform:translateX(-50%); }
+  .arrow.l { left:5%; top:50%; transform:translateY(-50%); }
+  .arrow.r { right:5%; top:50%; transform:translateY(-50%); }
+  #knob { position:absolute; left:50%; top:50%; width:34%; aspect-ratio:1; border-radius:50%;
+    background:var(--accent); box-shadow:0 6px 18px rgba(0,0,0,.5); transform:translate(-50%,-50%);
+    z-index:1; pointer-events:none; }
+  #knob.free { transition:transform .15s ease-out; }
+
+  .row { width:100%; max-width:420px; display:flex; gap:12px; }
+  button { flex:1; font:inherit; font-size:18px; font-weight:600; padding:16px; border:none; border-radius:14px;
+    color:var(--text); background:var(--panel); touch-action:manipulation; }
+  button:active { filter:brightness(1.3); }
+  button:disabled { opacity:.4; }
+  #stop { background:var(--stop); }
+  .slider { width:100%; max-width:420px; background:var(--panel); border-radius:14px; padding:12px 16px; }
+  .slider label { display:flex; justify-content:space-between; font-size:15px; color:var(--muted); }
+  .slider b { color:var(--text); }
+  input[type=range] { width:100%; margin-top:10px; accent-color:var(--accent); height:28px; }
+  #motors { font-size:14px; color:var(--muted); font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Машинка EV3</h1>
+    <div id="status"><span id="stext">не підключено</span><span id="dot"></span></div>
+  </header>
+
+  <button id="connect">🔗 Підключити EV3</button>
+  <div id="help">
+    <b>Перед першим підключенням:</b>
+    <ol>
+      <li>На EV3: меню з гайковим ключем → Bluetooth → галочки <b>Bluetooth</b> і <b>Visibility</b>, а <b>iPhone/iPad/iPod</b> — без галочки.</li>
+      <li>На телефоні: Налаштування → Bluetooth → знайдіть <b>EV3</b>, PIN <b>1234</b>, підтвердіть на блоці.</li>
+      <li>Відкрийте цю сторінку в <b>Chrome</b> і натисніть «Підключити EV3».</li>
+    </ol>
+  </div>
+
+  <div id="pad" class="off">
+    <span class="arrow u">▲</span><span class="arrow d">▼</span>
+    <span class="arrow l">◀</span><span class="arrow r">▶</span>
+    <div id="knob" class="free"></div>
+  </div>
+  <div id="motors">B: 0 · C: 0</div>
+
+  <div class="slider">
+    <label>Швидкість <b id="spv">70%</b></label>
+    <input id="speed" type="range" min="20" max="100" step="5" value="70">
+  </div>
+
+  <div class="row">
+    <button id="beep" disabled>🔊 Гудок</button>
+    <button id="stop">■ СТОП</button>
+  </div>
+
+<script>
+// ---------- налаштування машинки ----------
+const LEFT = 2, RIGHT = 4;   // порти моторів: A=1, B=2, C=4, D=8 → лівий B, правий C
+const TURN = 0.7;            // наскільки сильно повертає джойстик убік
+const RUN_MS = 400;          // кожна команда руху діє 0,4 с: зник зв'язок — машинка сама зупиниться
+const SPP = '00001101-0000-1000-8000-00805f9b34fb';   // Bluetooth Serial Port Profile
+
+// ---------- протокол EV3 (direct commands) ----------
+function LC(v) {
+  if (v >= -31 && v <= 31) return [v & 0x3F];
+  if (v >= -127 && v <= 127) return [0x81, v & 0xFF];
+  return [0x82, v & 0xFF, (v >> 8) & 0xFF];
+}
+const GV = i => [0x60 | i];
+
+let port = null, writer = null, counter = 0, waiting = new Map(), busy = Promise.resolve();
+
+function direct(code, globals = 0, reply = false) {
+  counter = (counter + 1) & 0xFFFF;
+  const body = [counter & 0xFF, counter >> 8, reply ? 0x00 : 0x80, globals & 0xFF, globals >> 8, ...code];
+  const msg = new Uint8Array([body.length & 0xFF, body.length >> 8, ...body]);
+  const id = counter;
+  const p = reply ? new Promise((res, rej) => {
+    waiting.set(id, res);
+    setTimeout(() => { if (waiting.delete(id)) rej(new Error('EV3 не відповів')); }, 3000);
+  }) : null;
+  busy = busy.then(() => writer && writer.write(msg)).catch(lost);  // команди йдуть по черзі
+  return p;
+}
+
+async function readLoop(reader) {
+  let buf = [];
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf.push(...value);
+      while (buf.length >= 2) {
+        const n = buf[0] | (buf[1] << 8);
+        if (buf.length < n + 2) break;
+        const m = buf.splice(0, n + 2);
+        const id = m[2] | (m[3] << 8), res = waiting.get(id);
+        if (res) { waiting.delete(id); res({ ok: m[4] === 0x02, data: new Uint8Array(m.slice(5)) }); }
+      }
+    }
+  } catch (e) { /* з'єднання обірвалось */ }
+  lost();
+}
+
+async function battery() {
+  const r = await direct([0x81, 0x01, ...GV(0)], 4, true);          // opUI_READ GET_VBATT
+  return new DataView(r.data.buffer).getFloat32(0, true);
+}
+async function brickName() {
+  const r = await direct([0xD3, 0x0D, ...LC(16), ...GV(0)], 16, true); // opCOM_GET GET_BRICKNAME
+  return new TextDecoder().decode(r.data).split('\0')[0];
+}
+function motors(l, r) {
+  if (!l && !r) return direct([0xA3, ...LC(0), ...LC(LEFT | RIGHT), ...LC(1)]);  // opOUTPUT_STOP, гальмо
+  const t = (nos, sp) => [0xAF, ...LC(0), ...LC(nos), ...LC(sp), ...LC(0), ...LC(RUN_MS), ...LC(0), ...LC(1)]; // opOUTPUT_TIME_SPEED
+  return direct([...t(LEFT, l), ...t(RIGHT, r)]);
+}
+function beep() { direct([0x94, 0x01, ...LC(80), ...LC(880), ...LC(250)]); }      // opSOUND TONE
+
+// ---------- підключення ----------
+const $ = id => document.getElementById(id);
+const dot = $('dot'), stext = $('stext'), pad = $('pad'), knob = $('knob');
+
+function setStatus(ok, text) { dot.classList.toggle('ok', ok); stext.textContent = text; }
+
+async function connect() {
+  if (!('serial' in navigator)) {
+    setStatus(false, 'потрібен Chrome на Android');
+    alert('Цей браузер не вміє підключатися до Bluetooth-пристроїв. Відкрийте сторінку в Google Chrome на Android (оновіть Chrome до останньої версії).');
+    return;
+  }
+  try {
+    try {
+      port = await navigator.serial.requestPort({ filters: [{ bluetoothServiceClassId: SPP }], allowedBluetoothServiceClassIds: [SPP] });
+    } catch (e) {
+      if (e.name === 'NotFoundError') throw e;     // користувач закрив список
+      port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+    }
+    setStatus(false, 'з\'єднання…');
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    readLoop(port.readable.getReader());
+    const name = await brickName();
+    $('title').textContent = 'Машинка ' + name;
+    const v = await battery();
+    setStatus(true, 'батарея ' + v.toFixed(1) + ' В');
+    pad.classList.remove('off'); $('beep').disabled = false;
+    $('connect').style.display = 'none'; $('help').style.display = 'none';
+  } catch (e) {
+    if (e.name === 'NotFoundError') return setStatus(false, 'не підключено');
+    setStatus(false, 'помилка: ' + e.message);
+    await disconnect();
+  }
+}
+
+async function disconnect() {
+  try { writer && writer.releaseLock(); } catch (e) {}
+  try { port && await port.close(); } catch (e) {}
+  writer = null; port = null;
+}
+
+function lost() {
+  if (!port) return;
+  disconnect();
+  if (active) release();
+  pad.classList.add('off'); $('beep').disabled = true;
+  $('connect').style.display = ''; $('connect').textContent = '🔗 Підключити знову';
+  setStatus(false, 'зв\'язок втрачено');
+}
+
+$('connect').addEventListener('click', connect);
+setInterval(() => { if (writer) battery().then(v => setStatus(true, 'батарея ' + v.toFixed(1) + ' В')).catch(() => {}); }, 5000);
+
+// ---------- джойстик ----------
+const speedEl = $('speed'), spv = $('spv'), motorsEl = $('motors');
+let jx = 0, jy = 0, active = false, pointerId = null;
+
+function speeds() {
+  const s = +speedEl.value;
+  const l = jy + jx * TURN, r = jy - jx * TURN;
+  const m = Math.max(1, Math.abs(l), Math.abs(r));
+  return [Math.round(l / m * s), Math.round(r / m * s)];
+}
+function send() {
+  const [l, r] = speeds();
+  motorsEl.textContent = 'B: ' + l + ' · C: ' + r;
+  if (writer) motors(l, r);
+}
+function moveKnob(e) {
+  const box = pad.getBoundingClientRect();
+  const R = box.width / 2, cx = box.left + R, cy = box.top + R;
+  let dx = e.clientX - cx, dy = e.clientY - cy;
+  const max = R * 0.68, d = Math.hypot(dx, dy);
+  if (d > max) { dx *= max / d; dy *= max / d; }
+  knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  jx = dx / max; jy = -dy / max;
+  if (Math.abs(jx) < 0.12) jx = 0;     // мертва зона: легше їхати рівно
+  if (Math.abs(jy) < 0.12) jy = 0;
+}
+function release() {
+  active = false; pointerId = null; jx = jy = 0;
+  knob.classList.add('free');
+  knob.style.transform = 'translate(-50%,-50%)';
+  send();
+}
+pad.addEventListener('pointerdown', e => {
+  if (!writer) return;
+  active = true; pointerId = e.pointerId;
+  pad.setPointerCapture(e.pointerId);
+  knob.classList.remove('free');
+  moveKnob(e); send();
+});
+pad.addEventListener('pointermove', e => { if (active && e.pointerId === pointerId) moveKnob(e); });
+pad.addEventListener('pointerup', e => { if (e.pointerId === pointerId) release(); });
+pad.addEventListener('pointercancel', e => { if (e.pointerId === pointerId) release(); });
+
+// поки тримаємо джойстик — повторюємо команду 10 разів на секунду (кожна діє лише 0,4 с)
+setInterval(() => { if (active) send(); }, 100);
+
+speedEl.addEventListener('input', () => { spv.textContent = speedEl.value + '%'; });
+$('stop').addEventListener('click', () => { if (active) release(); else send(); });
+$('beep').addEventListener('click', beep);
+document.addEventListener('visibilitychange', () => { if (document.hidden && active) release(); });
+
+// клавіатура (на комп'ютері): стрілки або WASD
+const keys = new Set();
+const KEYMAP = { ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down', ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right' };
+function fromKeys() {
+  jy = (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0);
+  jx = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+  active = !!(jx || jy);
+  send();
+}
+addEventListener('keydown', e => { const k = KEYMAP[e.code]; if (k && !keys.has(k)) { keys.add(k); fromKeys(); e.preventDefault(); } });
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) { keys.delete(k); fromKeys(); } });
+addEventListener('blur', () => { keys.clear(); if (active) release(); });
+</script>
+</body>
+</html>
